@@ -1,0 +1,53 @@
+# Config kecil untuk smoke test dengan data sintetis (lihat README, bagian "Uji cepat").
+# `base` = warisi config.yaml, lalu timpa bagian di bawah ini.
+base: config.yaml
+
+device:
+  type: auto              # Gunakan default dari config.yaml
+
+paths:
+  raw_dir: data/demo/raw
+  manifest: data/demo/manifest.csv
+  split: data/demo/split.csv
+  processed_dir: data/demo/processed
+  features_dir: data/demo/features
+  experiments_dir: experiments_demo
+
+manifest:
+  metadata_csv: data/demo/metadata.csv
+  min_recordings_per_species: 5
+
+split:
+  test_size: 0.2
+  group_by: recording_id
+  n_folds: 4
+  min_groups_per_species: 6
+
+preprocess:
+  segment: {length_s: 3.0, overlap: 0.5, min_energy_ratio: 0.1, min_last_ratio: 0.5}
+  bandpass:
+    search:
+      enabled: false
+      candidates:
+        - {low_hz: 500,  high_hz: 10000}
+        - {low_hz: 1000, high_hz: 8000}
+        - null
+      eval_model: knn
+
+augmentation:
+  enabled: true
+  copies_per_segment: 1
+
+features:
+  mfcc: {enabled: true, n_mfcc: 13, n_mels: 40, delta: true, delta2: false}
+
+model:
+  xgboost:
+    n_estimators: 150
+    early_stopping_rounds: 15
+
+tuning:
+  n_trials: 4
+
+ablation:
+  enabled: true

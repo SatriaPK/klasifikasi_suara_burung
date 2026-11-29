@@ -1,0 +1,201 @@
+seed: 42
+n_jobs: -1            # jumlah proses paralel (-1 = semua core). Turunkan jika RAM terbatas.
+
+# DEVICE CONFIGURATION
+device:
+  type: auto              # auto | cuda | cpu
+                          # auto = gunakan CUDA jika tersedia, fallback ke CPU
+                          # cuda = paksa menggunakan CUDA (error jika tidak tersedia)
+                          # cpu  = paksa menggunakan CPU
+  cuda_device_id: 0       # ID GPU untuk CUDA (0 = GPU pertama)
+
+paths:
+  raw_dir: data/raw                 # folder .wav asli: data/raw/<nama_spesies>/*.wav
+  manifest: data/manifest.csv
+  split: data/split.csv
+  processed_dir: data/processed     # segmen hasil preprocessing/augmentasi
+  features_dir: data/features       # cache fitur
+  experiments_dir: experiments      # keluaran tiap run (model, metrik, plot)
+
+
+
+# 1. MANIFEST
+manifest:
+  extensions: [".wav", ".flac"]
+  # Jika satu rekaman asli dipotong menjadi beberapa file, semua potongannya
+  # HARUS punya recording_id yang sama. Isi regex dengan 1 capture group yang
+  # menghasilkan recording_id dari nama file (tanpa ekstensi).
+  # Contoh: nama "XC12345_part2.wav" -> '^(.*?)(?:_part\d+)?$'  -> "XC12345"
+  # null = recording_id adalah nama file tanpa ekstensi.
+  recording_id_regex: null
+  # Opsional: CSV metadata (kolom wajib: file_name; kolom lain bebas, mis.
+  # recordist, location, date, license). Dipakai jika split.group_by: recordist.
+  metadata_csv: null
+  min_recordings_per_species: 5     # hanya peringatan saat membuat manifest
+
+
+
+# 2. SPLIT
+split:
+  test_size: 0.2
+  group_by: recording_id            # atau: recordist (lebih ketat, butuh kolom recordist)
+  n_folds: 5                        # Stratified GroupKFold di dalam train
+  min_groups_per_species: 6         # spesies dengan grup lebih sedikit dibuang (dengan peringatan)
+
+
+
+# 3. PREPROCESSING
+preprocess:
+  sample_rate: 22050                # pakai 32000 jika butuh frekuensi > ~10 kHz
+  mono: true                        # true = rata-rata channel; false = ambil channel pertama
+  bandpass:
+    enabled: true
+    low_hz: 500                     # nilai global (default)
+    high_hz: 10000
+    order: 4
+    search:                         # opsional: cari band-pass terbaik lewat CV di train
+      enabled: false                # true = jalankan stage tune_preprocess
+      candidates:
+        - {low_hz: 300,  high_hz: 8000}
+        - {low_hz: 500,  high_hz: 10000}
+        - {low_hz: 1000, high_hz: 10000}
+        - null                      # null = tanpa band-pass (pembanding)
+      eval_model: xgboost           # knn | xgboost (parameter sesuai bagian model)
+      metric: macro_f1
+      level: segment                # segment | recording
+      tolerance: 0.005              # jika selisih skor <= tolerance, pilih rentang terlebar
+  noise_reduction:
+    enabled: true
+    stationary: true
+    prop_decrease: 0.8
+  silence_removal:
+    enabled: true
+    top_db: 30                      # bagian lebih pelan dari (puncak - top_db) dibuang
+  segment:
+    length_s: 4.0
+    overlap: 0.5
+    min_energy_ratio: 0.1           # segmen dengan RMS < rasio * RMS file dibuang
+    min_last_ratio: 0.5             # file lebih pendek dari rasio*length_s diabaikan
+  normalize:
+    enabled: true
+    method: peak                    # peak | rms
+    target_rms: 0.1
+
+
+
+# 4. AUGMENTASI
+augmentation:
+  enabled: true
+  copies_per_segment: 2
+  methods:
+    gaussian_noise:   {enabled: true,  p: 0.5, snr_db: [10, 30]}
+    background_noise: {enabled: false, p: 0.5, snr_db: [5, 20], noise_dir: data/noise}
+    time_shift:       {enabled: true,  p: 0.5, max_shift_s: 0.5}
+    pitch_shift:      {enabled: true,  p: 0.3, semitones: [-1.0, 1.0]}
+    time_stretch:     {enabled: true,  p: 0.3, rate: [0.9, 1.1]}
+    gain:             {enabled: true,  p: 0.5, db: [-6, 6]}
+    random_bandpass:  {enabled: false, p: 0.3, low_hz: [200, 1000], high_hz: [6000, 10000]}
+    reverb:           {enabled: false, p: 0.3, rt60_s: [0.1, 0.6], wet: [0.2, 0.5]}
+    time_masking:     {enabled: false, p: 0.3, n_masks: 1, max_mask_s: 0.3}
+    freq_masking:     {enabled: false, p: 0.3, center_hz: [500, 9000], width_hz: [100, 800]}
+
+
+
+# 5. FEATURE EXTRACTION
+features:
+  stft: {n_fft: 2048, hop_length: 512}
+  aggregation: [mean, std, min, max, skew, kurtosis]
+  mfcc:      {enabled: true,  n_mfcc: 20, n_mels: 64, delta: true, delta2: true}
+  spectral:  {enabled: true,  centroid: true, bandwidth: true, rolloff: true, contrast: true, flatness: true}
+  temporal:  {enabled: true,  zcr: true, rms: true}
+  chroma:    {enabled: false}
+  mel_stats: {enabled: false, n_mels: 32}
+
+
+
+# 6. MODEL
+model:
+  mode: hybrid                      # hybrid | knn | xgboost
+  scaler: standard                  # standard | none  (dipakai KNN & fitur KNN pada hybrid)
+  pca: {enabled: false, n_components: 0.95}
+  knn:
+    k: 5
+    metric: euclidean               # euclidean | manhattan | cosine
+    weights: distance               # uniform | distance
+  xgboost:
+    n_estimators: 500
+    learning_rate: 0.1
+    max_depth: 6
+    subsample: 0.8
+    colsample_bytree: 0.8
+    min_child_weight: 1
+    early_stopping_rounds: 30       # dipakai saat CV; model final memakai jumlah pohon hasil CV
+    class_weight: balanced          # balanced | null
+  hybrid:                           # stacking: fitur KNN (out-of-fold) ditambahkan ke fitur akustik
+    knn_features:
+      class_proba: true             # probabilitas kelas dari KNN
+      neighbor_dist_nearest: true   # jarak ke tetangga terdekat
+      neighbor_dist_mean: true      # rata-rata jarak ke k tetangga
+      neighbor_dist_per_class: false  # jarak ke tetangga terdekat PER KELAS (Hybrid-3)
+
+
+
+# 7. TRAIN
+train:
+  cv: true                          # jalankan cross-validation sebelum training final
+  variant: null                     # nama varian dari ablation.variants, atau "auto" (pakai hasil ablation)
+  use_tuned_params: true            # pakai experiments/tuned_params.json jika ada
+
+
+
+# 8. TUNING MODEL (Optuna) : hanya pakai CV di train
+tuning:
+  enabled: true                    # true = ikut dijalankan pada --stage all
+  n_trials: 40
+  metric: macro_f1
+  level: segment                    # segment | recording
+  space:
+    knn:
+      model.knn.k:       {type: int, low: 1, high: 25}
+      model.knn.metric:  {type: categorical, choices: [euclidean, manhattan, cosine]}
+      model.knn.weights: {type: categorical, choices: [uniform, distance]}
+    xgboost:
+      model.xgboost.max_depth:        {type: int,   low: 3,    high: 10}
+      model.xgboost.learning_rate:    {type: float, low: 0.01, high: 0.3, log: true}
+      model.xgboost.subsample:        {type: float, low: 0.5,  high: 1.0}
+      model.xgboost.colsample_bytree: {type: float, low: 0.3,  high: 1.0}
+      model.xgboost.min_child_weight: {type: int,   low: 1,    high: 10}
+
+
+
+# 9. ABLATION
+ablation:
+  enabled: true                    # true = ikut dijalankan pada --stage all
+  level: segment                    # segment | recording
+  metric: macro_f1
+  tolerance_std: 1.0                # varian lebih sederhana dipilih jika skor >= terbaik - tolerance_std * std
+  variants:
+    - {name: knn,     mode: knn}
+    - {name: xgboost, mode: xgboost}
+    - name: hybrid1_proba
+      mode: hybrid
+      final_candidate: true
+      overrides:
+        model.hybrid.knn_features: {class_proba: true, neighbor_dist_nearest: false, neighbor_dist_mean: false, neighbor_dist_per_class: false}
+    - name: hybrid2_proba_dist
+      mode: hybrid
+      final_candidate: true
+      overrides:
+        model.hybrid.knn_features: {class_proba: true, neighbor_dist_nearest: true, neighbor_dist_mean: true, neighbor_dist_per_class: false}
+    - name: hybrid3_proba_dist_perclass
+      mode: hybrid
+      final_candidate: true
+      overrides:
+        model.hybrid.knn_features: {class_proba: true, neighbor_dist_nearest: true, neighbor_dist_mean: true, neighbor_dist_per_class: true}
+
+
+
+# 10. EVALUASI
+evaluation:
+  topk: [3, 5]
+  recording_aggregation: mean_proba   # mean_proba | majority_vote
