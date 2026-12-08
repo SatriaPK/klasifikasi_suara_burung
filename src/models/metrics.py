@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import numpy as np
-from sklearn.metrics import accuracy_score, f1_score, log_loss
+from sklearn.metrics import (accuracy_score, balanced_accuracy_score, f1_score, log_loss, precision_score,
+                             recall_score, roc_auc_score)
 
 
 # Fungsi untuk menggabungkan prediksi segmen menjadi prediksi per recording (untuk level evaluasi recording).
@@ -37,9 +38,26 @@ def compute_metrics(y: np.ndarray, proba: np.ndarray, topk: list[int] | None = N
     out = {
         "n": int(len(y)),
         "accuracy": float(accuracy_score(y, pred)),
+        # balanced accuracy = rata-rata recall per kelas (Xie dkk., 2019, pers. 4)
+        "balanced_accuracy": float(balanced_accuracy_score(y, pred)),
         "macro_f1": float(f1_score(y, pred, labels=labels, average="macro", zero_division=0)),
         "weighted_f1": float(f1_score(y, pred, labels=labels, average="weighted", zero_division=0)),
+        "macro_precision": float(precision_score(y, pred, labels=labels, average="macro", zero_division=0)),
+        "weighted_precision": float(precision_score(y, pred, labels=labels, average="weighted", zero_division=0)),
+        "macro_recall": float(recall_score(y, pred, labels=labels, average="macro", zero_division=0)),
+        "weighted_recall": float(recall_score(y, pred, labels=labels, average="weighted", zero_division=0)),
     }
+    # ROC-AUC one-vs-rest (Suwita dkk., 2026, Gbr. 7): macro dan micro
+    try:
+        C = proba.shape[1]
+        if len(labels) == C and C > 2:
+            Y = np.eye(C)[y]
+            out["roc_auc_macro"] = float(roc_auc_score(Y, proba, average="macro"))
+            out["roc_auc_micro"] = float(roc_auc_score(Y, proba, average="micro"))
+        elif C == 2 and len(labels) == 2:
+            out["roc_auc_macro"] = out["roc_auc_micro"] = float(roc_auc_score(y, proba[:, 1]))
+    except Exception:
+        pass
     for k in topk or []:
         if k < proba.shape[1]:
             out[f"top{k}_accuracy"] = topk_accuracy(y, proba, k)

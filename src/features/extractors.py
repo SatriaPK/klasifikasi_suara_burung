@@ -7,7 +7,7 @@ import numpy as np
 from scipy import stats as sps
 
 EXTRACTORS: dict[str, Callable] = {}
-RESERVED_KEYS = {"stft", "aggregation"}
+RESERVED_KEYS = {"stft", "aggregation", "pre_emphasis"}
 
 
 def register(name: str):
@@ -24,6 +24,7 @@ class Ctx:
         self.y, self.sr, self.n_fft, self.hop = y, sr, n_fft, hop
         self._S = None
         self._mel: dict[int, np.ndarray] = {}
+        self._hp: tuple[np.ndarray, np.ndarray] | None = None
 
     @property
     def S(self) -> np.ndarray:
@@ -35,6 +36,13 @@ class Ctx:
         if n_mels not in self._mel:
             self._mel[n_mels] = librosa.feature.melspectrogram(S=self.S ** 2, sr=self.sr, n_mels=n_mels)
         return self._mel[n_mels]
+
+    # Harmonic-percussive source separation pada spektrogram magnitudo (Xie dkk., 2019)
+    @property
+    def HP(self) -> tuple[np.ndarray, np.ndarray]:
+        if self._hp is None:
+            self._hp = librosa.decompose.hpss(self.S)
+        return self._hp
 
 
 def _delta(M: np.ndarray, order: int) -> np.ndarray:
@@ -104,6 +112,21 @@ def mel_stats(ctx: Ctx, p: dict):
     return [f"mel{i}" for i in range(n)], M
 
 
+# Log-mel spectrogram dari komponen harmonik dan perkusif (Xie dkk., 2019, Gbr. 3).
+@register("hpss_mel")
+def hpss_mel(ctx: Ctx, p: dict):
+    n = int(p.get("n_mels", 40))
+    H, P = ctx.HP
+    rows, names = [], []
+    if p.get("harmonic", True):
+        rows.append(librosa.power_to_db(librosa.feature.melspectrogram(S=H ** 2, sr=ctx.sr, n_mels=n)))
+        names += [f"hmel{i}" for i in range(n)]
+    if p.get("percussive", True):
+        rows.append(librosa.power_to_db(librosa.feature.melspectrogram(S=P ** 2, sr=ctx.sr, n_mels=n)))
+        names += [f"pmel{i}" for i in range(n)]
+    return names, np.vstack(rows)
+
+
 _STATS = {
     "mean": lambda M: M.mean(axis=1),
     "std": lambda M: M.std(axis=1),
@@ -144,6 +167,9 @@ def feature_names(fcfg: dict, sr: int) -> list[str]:
 
 def extract_features(y: np.ndarray, sr: int, fcfg: dict) -> tuple[list[str], np.ndarray]:
     stft = fcfg.get("stft", {})
+    pe = fcfg.get("pre_emphasis")  # koefisien pre-emphasis, mis. 0.97 (Xie dkk., 2019); null = tidak dipakai
+    if pe:
+        y = librosa.effects.preemphasis(y, coef=float(pe)).astype(np.float32)
     ctx = Ctx(y, sr, int(stft.get("n_fft", 2048)), int(stft.get("hop_length", 512)))
     stats = list(fcfg.get("aggregation", ["mean", "std"]))
     all_names, vecs = [], []

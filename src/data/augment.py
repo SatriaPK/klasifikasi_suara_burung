@@ -143,14 +143,20 @@ def freq_masking(y, sr, rng, center_hz=(500, 9000), width_hz=(100, 800), **_):
 
 
 # ----------------------------------------------------------------------------
-def _augment_one(row: dict, k: int, methods: list[tuple[str, dict]], seed: int, out_dir: str, root: str) -> dict | None:
+def _augment_one(row: dict, k: int, methods: list[tuple[str, dict]], seed: int, out_dir: str, root: str,
+                 only: str | None = None) -> dict | None:
     root_p = Path(root)
-    src = root_p / row["seg_path"]
+    src = Path(row["seg_path"])
+    src = src if src.is_absolute() else root_p / src
     y, sr = load_audio(src, mono=True)
     rng = np.random.default_rng([seed, zlib.crc32(row["seg_path"].encode()), k])
 
     applied = []
-    for name, params in methods:
+    if only is not None:  # strategi per_method: salinan ke-k = tepat satu metode (Suwita dkk., 2026)
+        params = dict(methods)[only]
+        y = AUGMENTATIONS[only](y, sr, rng, **{kk: v for kk, v in params.items() if kk not in ("enabled", "p")})
+        applied.append(only)
+    for name, params in ([] if only is not None else methods):
         p = float(params.get("p", 1.0))
         if rng.random() < p:
             y = AUGMENTATIONS[name](y, sr, rng, **{kk: v for kk, v in params.items() if kk not in ("enabled", "p")})
@@ -209,7 +215,10 @@ def run(cfg: dict, force: bool = False) -> None:
         log.warning("Tidak ada metode augmentasi yang aktif -> dilewati")
         return
 
-    copies = int(acfg.get("copies_per_segment", 1))
+    strategy = acfg.get("strategy", "random")  # random | per_method
+    if strategy not in ("random", "per_method"):
+        raise ValueError("augmentation.strategy harus random | per_method")
+    copies = len(methods) if strategy == "per_method" else int(acfg.get("copies_per_segment", 1))
     pre_hash = read_stamp(pdir).get("hash")
     h = config_hash({"aug": {k: v for k, v in acfg.items()}, "pre_hash": pre_hash, "seed": cfg["seed"]})
     out = pdir / "aug"
@@ -218,8 +227,13 @@ def run(cfg: dict, force: bool = False) -> None:
         return
 
     seg = pd.read_csv(seg_path)
-    train = seg[(seg["subset"] == "train") & (~seg["is_aug"])]
-    log.info("Augmentasi: %d segmen train x %d salinan | metode: %s", len(train), copies, [m for m, _ in methods])
+    # subsets: [train] (default) atau [train, test]. Untuk evaluasi berulang (repeated_eval) semua segmen
+    # diaugmentasi sekali; salinan augmentasi baris test TIDAK PERNAH dipakai untuk evaluasi maupun training
+    # pada pengulangan di mana rekaman induknya berada di test.
+    subsets = list(acfg.get("subsets", ["train"]))
+    train = seg[(seg["subset"].isin(subsets)) & (~seg["is_aug"])]
+    log.info("Augmentasi (%s): %d segmen (%s) x %d salinan | metode: %s", strategy, len(train), subsets, copies,
+             [m for m, _ in methods])
 
     import shutil
     if out.exists():
@@ -228,7 +242,8 @@ def run(cfg: dict, force: bool = False) -> None:
 
     rows = train.to_dict("records")
     results = Parallel(n_jobs=int(cfg.get("n_jobs", -1)))(
-        delayed(_augment_one)(r, k, methods, int(cfg["seed"]), str(out), cfg["_root"])
+        delayed(_augment_one)(r, k, methods, int(cfg["seed"]), str(out), cfg["_root"],
+                              methods[k][0] if strategy == "per_method" else None)
         for r in rows for k in range(copies)
     )
     aug = pd.DataFrame([r for r in results if r])

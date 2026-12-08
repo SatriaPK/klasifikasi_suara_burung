@@ -12,4 +12,7 @@ data/noise/
 experiments/*
 !experiments/.gitkeep
 experiments_demo/
+data_10sp/
+experiments_10sp/
+logs_10sp/
 .DS_Store

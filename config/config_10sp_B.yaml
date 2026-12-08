@@ -1,0 +1,53 @@
+# ==========================================================================================
+# Dataset 10 spesies, Skenario B = preprocessing + fitur yang mengikuti jurnal rujukan secara ketat.
+#   [S] Suwita dkk. (2026), JUTIM 11(1): Klasifikasi Suara Burung Lokal Indonesia (MFCC + SVM)
+#   [X] Xie dkk. (2019), IEEE Access 7: CNN-Based Models for Improved Bird Sound Classification
+# Data, split, model, dan protokol evaluasi diwarisi dari Skenario A (config_10sp_A.yaml).
+#
+#   python run_pipeline.py --config config/config_10sp_B.yaml --stage preprocess,augment,extract,repeated_eval
+# ==========================================================================================
+base: config_10sp_A.yaml
+
+paths:
+  processed_dir: data_10sp/B/processed
+  features_dir: data_10sp/B/features
+  experiments_dir: experiments_10sp/B
+
+preprocess:
+  sample_rate: 22050                 # [S][X] resampling ke 22.050 Hz
+  mono: true
+  bandpass: {enabled: false}         # tidak ada di kedua jurnal
+  noise_reduction: {enabled: true}   # [S] subbab 3.3: pengurangan noise
+  silence_removal:
+    enabled: true
+    top_db: 20                       # [S] silence trimming ambang 20 dB
+  min_duration_s: 0.5                # [S] file < 0,5 detik dibuang otomatis
+  segment:
+    length_s: null                   # [S] satu rekaman = satu vektor fitur (global average pooling)
+    overlap: 0.0
+    min_length_s: 2.0                # [X] sinyal pendek diulang dari awal hingga 2 detik
+    pad_mode: repeat
+    min_energy_ratio: 0.0
+  normalize: {enabled: true, method: peak}   # [S] normalisasi amplitudo
+
+augmentation:
+  enabled: true
+  strategy: per_method               # [S] noise injection + time shifting -> data 3x lipat (asli + 2 salinan)
+  subsets: [train, test]
+  methods:
+    gaussian_noise: {enabled: true,  p: 1.0, snr_db: [10, 30]}
+    time_shift:     {enabled: true,  p: 1.0, max_shift_s: 0.5}
+    pitch_shift:    {enabled: false}
+    time_stretch:   {enabled: false}
+    gain:           {enabled: false}
+
+features:
+  pre_emphasis: 0.97                 # [X] Gbr. 3: pre-emphasis sebelum windowing + DFT
+  stft: {n_fft: 256, hop_length: 228}  # [X] frame 11,6 ms (256 sampel @22,05 kHz), overlap 1,25 ms
+  aggregation: [mean]                # [S] np.mean (global average pooling)
+  mfcc:      {enabled: true, n_mfcc: 20, n_mels: 40, delta: false, delta2: false}  # [S] 20 MFCC; [X] 40 mel
+  spectral:  {enabled: false}
+  temporal:  {enabled: false}
+  chroma:    {enabled: false}
+  mel_stats: {enabled: true, n_mels: 40}                                # [X] log-mel 40 bin
+  hpss_mel:  {enabled: true, n_mels: 40, harmonic: true, percussive: true}  # [X] HPSS harmonik & perkusif

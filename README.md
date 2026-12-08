@@ -1,3 +1,59 @@
+# Pipeline 10 spesies berbasis jurnal rujukan
+
+Pipeline ini diadaptasi ke metode dua jurnal rujukan, mengikuti saran dosen agar metode diambil dari penelitian serupa:
+
+- **[S]** Suwita dkk. (2026), JUTIM 11(1), *Klasifikasi Suara Burung Lokal Indonesia*: MFCC + SVM RBF.
+- **[X]** Xie dkk. (2019), IEEE Access 7, *Investigation of Different CNN-Based Models for Improved Bird Sound Classification*: mel/HPSS dan class-based late fusion.
+
+### Ringkasan metode
+
+| Tahap | Pilihan | Sumber |
+|---|---|---|
+| Data | `../dataset-burung`: 10 spesies × ±200 rekaman. 4 file duplikat lintas spesies dikecualikan (`manifest.exclude_files`). | – |
+| Model | KNN, XGBoost, dan SVM RBF (StandardScaler, probabilitas dari Platt/sigmoid) | [S] SVM |
+| Penggabungan | Class-based late fusion: Score_k = Σ posterior model yang memprediksi kelas k (`mode: fusion`) | [X] pers. 2–3 |
+| Evaluasi | Split 85/15 per rekaman, diulang 5×. Grid search lewat CV 5-fold hanya di bagian 85%. Metrik: acc, balanced acc, P/R/F1 macro+weighted, ROC-AUC, confusion matrix | [X] split, [S] metrik |
+| Skenario A (utama) | Preprocessing + fitur pipeline ini: segmen 4 s overlap 50%, 432 fitur (`config/config_10sp_A.yaml`) | – |
+| Skenario B (pembanding) | Mengikuti jurnal secara ketat (`config/config_10sp_B.yaml`, tiap baris diberi tanda [S]/[X]): satu vektor per rekaman, 140 fitur MFCC + log-mel + HPSS | [S][X] |
+
+Skenario A dipakai karena macro-F1 tingkat rekamannya lebih tinggi 0,17–0,21 daripada B pada rekaman uji yang sama.
+
+### File baru / berubah untuk pipeline ini
+- Baru:
+  - `src/models/svm.py`
+  - `src/models/fusion.py`
+  - `src/models/repeated_eval.py` (stage `repeated_eval`)
+  - `config/config_10sp_A.yaml`, `config/config_10sp_B.yaml`
+- Berubah:
+  - `src/data/manifest.py`: `exclude_files`.
+  - `src/data/preprocess.py`: `min_duration_s`, segmen null = satu rekaman utuh, `pad_mode: repeat`.
+  - `src/data/augment.py`: `strategy: per_method`, `subsets`.
+  - `src/features/extractors.py`: `pre_emphasis`, grup `hpss_mel`.
+  - `src/models/metrics.py`: balanced acc, P/R macro+weighted, ROC-AUC.
+  - `src/models/factory.py`, `params.py`, `tune.py`: mode `svm`/`fusion`.
+  - `run_pipeline.py`
+
+### Menjalankan
+
+```powershell
+# Skenario B (sekalian membuat manifest + split yang dipakai bersama)
+.venv\Scripts\python.exe run_pipeline.py --config config/config_10sp_B.yaml --stage manifest,split,preprocess,augment,extract,repeated_eval
+# Skenario A
+.venv\Scripts\python.exe run_pipeline.py --config config/config_10sp_A.yaml --stage preprocess,augment,extract,repeated_eval
+```
+
+Hasil masuk ke `experiments_10sp/{A,B}/repeated_eval/`:
+- `summary.md` / `summary.csv`: mean ± std per model.
+- `all_reps.csv`.
+- `rep*.json`.
+- Confusion matrix dan ROC per model.
+
+Repetisi yang sudah selesai dilewati bila perintah diulang. Pakai `--force` untuk mengulang dari awal. Folder `data_10sp/`, `experiments_10sp/`, dan `logs_10sp/` tidak ikut repo (lihat `.gitignore`).
+
+---
+
+*Dokumentasi umum pipeline (stage dan opsi) ada di bawah ini.*
+
 # Klasifikasi Spesies Burung dari Audio: Hybrid KNN + XGBoost
 
 Pipeline penelitian end-to-end: data `.wav` → split → preprocessing → augmentasi → ekstraksi fitur → training (KNN / XGBoost / Hybrid stacking) → evaluasi.

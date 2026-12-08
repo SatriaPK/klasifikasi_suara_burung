@@ -1,11 +1,12 @@
 #!/usr/bin/env python
-"""Entry point pipeline klasifikasi suara burung (Hybrid KNN + XGBoost).
+"""Entry point pipeline klasifikasi suara burung (KNN, XGBoost, SVM, late fusion).
 
 Contoh:
   python run_pipeline.py --stage all
   python run_pipeline.py --stage preprocess,augment,extract
   python run_pipeline.py --stage train --set model.mode=knn
   python run_pipeline.py --stage predict --input rekaman_baru.wav
+  python run_pipeline.py --config config/config_10sp_B.yaml --stage manifest,split,preprocess,augment,extract,repeated_eval
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from src.utils.seed import set_seed  # noqa: E402
 
 log = get_logger("pipeline")
 
-STAGES = ["manifest", "split", "tune_preprocess", "preprocess", "augment", "extract", "tune", "ablation", "train", "evaluate", "predict"]
+STAGES = ["manifest", "split", "tune_preprocess", "preprocess", "augment", "extract", "tune", "ablation", "train", "evaluate", "repeated_eval", "predict"]
 
 
 def _stage_fn(name: str, cfg: dict, args) -> None:
@@ -56,6 +57,9 @@ def _stage_fn(name: str, cfg: dict, args) -> None:
     elif name == "train":
         from src.models import train
         train.run(cfg)
+    elif name == "repeated_eval":
+        from src.models import repeated_eval
+        repeated_eval.run(cfg, force=args.force)
     elif name == "evaluate":
         import src.evaluate as ev
         ev.run(cfg, run=args.run)

@@ -41,14 +41,28 @@ def remove_silence(y: np.ndarray, sr: int, top_db: float) -> np.ndarray:
     return np.concatenate([y[s:e] for s, e in intervals]).astype(np.float32)
 
 
+# Fungsi memperpanjang sinyal pendek menjadi L sampel.
+# "zero": tambah nol di akhir. "repeat": ulangi sinyal dari awal (Xie dkk., 2019).
+def pad_to(y: np.ndarray, L: int, mode: str = "zero") -> np.ndarray:
+    if len(y) >= L or len(y) == 0:
+        return y
+    if mode == "repeat":
+        return np.resize(y, L).astype(np.float32)
+    return np.pad(y, (0, L - len(y)))
+
+
 # Fungsi membagi sinyal audio menjadi segmen-segmen dengan panjang tetap dan tumpang tindih tertentu.
-def segment_audio(y: np.ndarray, sr: int, length_s: float, overlap: float, min_last_ratio: float) -> list[tuple[float, np.ndarray]]:
+# length_s null/0 = tanpa segmentasi: seluruh rekaman menjadi satu sampel (Suwita dkk., 2026).
+def segment_audio(y: np.ndarray, sr: int, length_s: float | None, overlap: float, min_last_ratio: float,
+                  pad_mode: str = "zero") -> list[tuple[float, np.ndarray]]:
+    if not length_s:
+        return [(0.0, y)]
     L = int(round(length_s * sr))
     hop = max(1, int(round(L * (1.0 - overlap))))
     n = len(y)
     if n < L:
         if n >= min_last_ratio * L:
-            return [(0.0, np.pad(y, (0, L - n)))]
+            return [(0.0, pad_to(y, L, pad_mode))]
         return []
     starts = list(range(0, n - L + 1, hop))
     segs = [(s / sr, y[s:s + L]) for s in starts]
@@ -82,9 +96,19 @@ def signal_to_segments(y: np.ndarray, sr0: int, pre: dict, bp: dict) -> tuple[li
         y = remove_silence(y, sr, float(sil.get("top_db", 30)))
     if len(y) == 0:
         return [], sr
+    # buang rekaman yang setelah trim hening lebih pendek dari batas (Suwita dkk.: < 0,5 detik)
+    if len(y) < float(pre.get("min_duration_s", 0.0)) * sr:
+        return [], sr
 
     sg = pre["segment"]
-    segs = segment_audio(y, sr, float(sg["length_s"]), float(sg["overlap"]), float(sg.get("min_last_ratio", 0.5)))
+    pad_mode = sg.get("pad_mode", "zero")
+    length_s = sg.get("length_s")
+    segs = segment_audio(y, sr, float(length_s) if length_s else None, float(sg.get("overlap", 0.0)),
+                         float(sg.get("min_last_ratio", 0.5)), pad_mode)
+    # durasi minimum per sampel; sinyal pendek diperpanjang (Xie dkk.: diulang hingga 2 detik)
+    min_len = int(round(float(sg.get("min_length_s") or 0.0) * sr))
+    if min_len:
+        segs = [(t, pad_to(s, min_len, pad_mode)) for t, s in segs]
     file_rms = float(np.sqrt(np.mean(y ** 2))) + 1e-9
     ratio = float(sg.get("min_energy_ratio", 0.0))
     segs = [(t, s) for t, s in segs if float(np.sqrt(np.mean(s ** 2))) >= ratio * file_rms]

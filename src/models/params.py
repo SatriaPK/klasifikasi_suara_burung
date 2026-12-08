@@ -9,6 +9,11 @@ from ..utils.logging import get_logger
 log = get_logger("params")
 
 
+# Komponen model yang parameternya di-tune untuk tiap mode.
+def _parts(mode: str) -> list[str]:
+    return {"hybrid": ["knn", "xgboost"], "fusion": ["knn", "xgboost", "svm"]}.get(mode, [mode])
+
+
 def tuned_params_file(cfg: dict) -> Path:
     return path_from(cfg, "experiments_dir") / "tuned_params.json"
 
@@ -27,7 +32,7 @@ def apply_tuned(cfg: dict) -> dict:
     data = json.loads(f.read_text(encoding="utf-8"))
     mode = cfg["model"]["mode"]
     ov = {}
-    for part in (["knn", "xgboost"] if mode == "hybrid" else [mode]):
+    for part in _parts(mode):
         ov.update(data.get(part, {}).get("params", {}))
     if ov:
         log.info("Memakai parameter hasil tuning (%s): %s", f.name, ov)

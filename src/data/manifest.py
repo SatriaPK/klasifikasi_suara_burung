@@ -31,10 +31,15 @@ def build_manifest(cfg: dict) -> pd.DataFrame:
             "Susun data sebagai data/raw/<nama_spesies>/*.wav (lihat README)."
         )
     exts = {e.lower() for e in mcfg.get("extensions", [".wav"])}
-    rows = []
+    # file yang dikecualikan (mis. duplikat lintas spesies), format "<spesies>/<nama_file>"
+    exclude = {str(e).replace("\\", "/") for e in (mcfg.get("exclude_files") or [])}
+    rows, skipped = [], []
     for sp_dir in sorted(p for p in raw.iterdir() if p.is_dir()):
         for f in sorted(sp_dir.rglob("*")):
             if not f.is_file() or f.suffix.lower() not in exts:
+                continue
+            if f"{sp_dir.name}/{f.name}" in exclude:
+                skipped.append(f"{sp_dir.name}/{f.name}")
                 continue
             try:
                 info = sf.info(str(f))
@@ -49,6 +54,11 @@ def build_manifest(cfg: dict) -> pd.DataFrame:
                 "samplerate": info.samplerate,
                 "file_name": f.name,
             })
+    if skipped:
+        log.info("%d file dikecualikan lewat manifest.exclude_files: %s", len(skipped), ", ".join(skipped))
+    missing = exclude - set(skipped)
+    if missing:
+        log.warning("exclude_files tidak ditemukan di data: %s", ", ".join(sorted(missing)))
     if not rows:
         raise RuntimeError(f"Tidak ada file audio ({sorted(exts)}) di {raw}")
     df = pd.DataFrame(rows)

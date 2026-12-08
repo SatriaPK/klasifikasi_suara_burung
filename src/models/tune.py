@@ -12,6 +12,11 @@ from .params import tuned_params_file
 log = get_logger("tune")
 
 
+# Komponen model yang parameternya di-tune untuk tiap mode.
+def _parts(mode: str) -> list[str]:
+    return {"hybrid": ["knn", "xgboost"], "fusion": ["knn", "xgboost", "svm"]}.get(mode, [mode])
+
+
 def _suggest(trial, name: str, spec: dict):
     t = spec["type"]
     if t == "int":
@@ -34,7 +39,7 @@ def run(cfg: dict) -> None:
     
     tcfg = cfg["tuning"]
     mode = cfg["model"]["mode"]
-    parts = ["knn", "xgboost"] if mode == "hybrid" else [mode]
+    parts = _parts(mode)
     space = {}
     for p in parts:
         space.update(tcfg["space"].get(p, {}))

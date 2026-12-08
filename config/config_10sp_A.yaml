@@ -1,0 +1,70 @@
+# ==========================================================================================
+# Dataset 10 spesies, Skenario A = preprocessing + fitur pipeline NewTry (pembanding).
+# Model & protokol evaluasi SAMA dengan Skenario B (config_10sp_B.yaml), hanya preprocessing/fitur
+# yang berbeda.
+#
+#   python run_pipeline.py --config config/config_10sp_A.yaml --stage manifest,split,preprocess,augment,extract,repeated_eval
+# ==========================================================================================
+base: config.yaml
+
+paths:
+  raw_dir: ../dataset-burung              # 10 spesies x 200 rekaman (.wav mono 16 kHz)
+  manifest: data_10sp/manifest.csv        # dipakai bersama oleh A dan B
+  split: data_10sp/split.csv
+  processed_dir: data_10sp/A/processed
+  features_dir: data_10sp/A/features
+  experiments_dir: experiments_10sp/A
+
+manifest:
+  # Duplikat persis lintas spesies (audio identik, label berbeda). Keduanya dikecualikan sampai
+  # kelompok menentukan label yang benar.
+  exclude_files:
+    - murai_batu/murai_batu_242.wav       # = perkutut/perkutut_155.wav
+    - perkutut/perkutut_155.wav
+    - perkutut/perkutut_156.wav           # = pleci/pleci_185.wav
+    - pleci/pleci_185.wav
+
+split:
+  test_size: 0.15                         # split.csv hanya dipakai stage train/evaluate tunggal
+
+augmentation:
+  # Semua segmen diaugmentasi SEKALI; repeated_eval hanya memakai salinan dari rekaman yang ada di train.
+  subsets: [train, test]
+
+model:
+  mode: fusion                            # knn | xgboost | svm | fusion
+  svm:                                    # Suwita dkk. (2026): SVM kernel RBF + StandardScaler
+    kernel: rbf
+    C: 10
+    gamma: scale
+    class_weight: balanced
+  fusion:                                 # Xie dkk. (2019): class-based late fusion
+    members: [knn, xgboost, svm]
+    tie_eps: 0.001
+
+train: {use_tuned_params: false, variant: null}
+tuning: {enabled: false}
+ablation: {enabled: false}
+
+evaluation:
+  recording_aggregation: mean_proba
+
+# Protokol gabungan: Xie (85/15 diulang 5x) + Suwita (acc, P, R, F1, confusion matrix, ROC-AUC),
+# dikelompokkan per rekaman. Tuning = grid search lewat CV 5-fold di bagian 85% saja.
+repeated_eval:
+  name: repeated_eval
+  n_repeats: 5
+  test_size: 0.15
+  n_folds: 5
+  tune_metric: macro_f1
+  tune_level: segment
+  models: [knn, xgboost, svm]
+  grids:
+    knn:
+      model.knn.k: [3, 5, 7, 11, 15, 21]
+      model.knn.metric: [euclidean, manhattan, cosine]
+      model.knn.weights: [distance]
+    xgboost:
+      model.xgboost.max_depth: [3, 6]
+    svm:
+      model.svm.C: [1, 10, 100]
